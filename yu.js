@@ -34,13 +34,35 @@ box.innerHTML=`<style>
 #yu input:focus{border-color:#e5383b}
 #yu button{width:100%;margin-top:12px;padding:8px;background:#d62828;color:#fff;border:0;border-radius:6px;font-weight:700;cursor:pointer}
 #yu button.on{background:#4e5058}
-#yu #ql{margin-top:8px;text-align:center;font-size:12px;color:#b5bac1}
-</style><header>Yu<span id="qx">✕</span></header><main><label>Channel ID<input id="qc"></label><label>Bot ID<input id="qb"></label><label>Button text<input id="qt"></label><button id="qs">Start</button><div id="ql">Stopped</div></main>`;
+#yu #ql,#yu #qr{margin-top:8px;text-align:center;font-size:12px;color:#b5bac1}
+#yu #qr{max-height:90px;overflow:auto;white-space:pre-wrap;color:#f2f3f5}
+</style><header>Yu<span id="qx">✕</span></header><main><label>Channel ID<input id="qc"></label><label>Bot ID<input id="qb"></label><label>Button text<input id="qt"></label><button id="qs">Start</button><div id="ql">Stopped</div><div id="qr"></div></main>`;
 document.body.appendChild(box);
 const $=s=>box.querySelector(s),done=new Set(),log=t=>{$("#ql").textContent=t;console.log("[Yu]",t)};
 const norm=t=>(t||"").toLowerCase().replace(/\s+/g," ").trim();
+const frame=document.createElement("iframe");
+frame.style.display="none";
+box.appendChild(frame);
+const ids=["qc","qb","qt"];
+let store;
+try{
+  store=frame.contentWindow.localStorage;
+  const saved=JSON.parse(store.getItem("yu")||"{}");
+  ids.forEach(i=>$("#"+i).value=saved[i]||"");
+}catch(err){console.warn("[Yu] settings unavailable",err)}
+box.addEventListener("input",()=>{try{store.setItem("yu",JSON.stringify(Object.fromEntries(ids.map(i=>[i,$("#"+i).value]))))}catch{}});
 box.addEventListener("keydown",e=>e.stopPropagation());
-let on=false;
+let on=false,audio,last=0;
+const beep=()=>{
+  if(!audio)return;
+  const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime;
+  o.frequency.value=880;
+  g.gain.setValueAtTime(0.1,t);
+  g.gain.exponentialRampToValueAtTime(0.001,t+0.2);
+  o.connect(g).connect(audio.destination);
+  o.start(t);
+  o.stop(t+0.2);
+};
 const button=(list,text)=>{
   for(const c of list||[]){
     if(c.type===2&&!c.disabled&&(c.custom_id||c.customId)&&norm(c.label).includes(text))return c;
@@ -48,15 +70,25 @@ const button=(list,text)=>{
     if(f)return f;
   }
 };
+const texts=list=>(list||[]).flatMap(c=>[...(c.type===10?[c.content]:[]),...texts(c.components)]);
 const handle=async e=>{
-  const m=e.message,bot=$("#qb").value.trim(),text=norm($("#qt").value);
-  if(!on||!text||!m||m.channel_id!==$("#qc").value.trim()||(m.author?.id!==bot&&m.application_id!==bot))return;
+  const start=performance.now(),m=e.message,bot=$("#qb").value.trim(),text=norm($("#qt").value);
+  if(!on||!m||m.channel_id!==$("#qc").value.trim()||(m.author?.id!==bot&&m.application_id!==bot))return;
+  if(m.flags&64){
+    const reply=[m.content,...(m.embeds||[]).flatMap(x=>[x.title,x.description]),...texts(m.components)].filter(Boolean).join("\n");
+    if(reply&&Date.now()-last<15000){$("#qr").textContent=reply;console.log("[Yu] reply:",reply)}
+    return;
+  }
+  if(!text)return;
   const b=button(m.components,text);
   if(!b||done.has(m.id))return;
   done.add(m.id);
+  last=Date.now();
+  $("#qr").textContent="";
   try{
     await API.post({url:"/interactions",body:{type:3,nonce:String(BigInt(Date.now()-1420070400000)<<22n),guild_id:e.guildId||m.guild_id,channel_id:m.channel_id,message_id:m.id,message_flags:m.flags||0,application_id:m.application_id||m.author.id,session_id:S.getSessionId(),data:{component_type:2,custom_id:b.custom_id||b.customId}}});
-    log("Click sent "+new Date().toLocaleTimeString());
+    log("Click sent in "+Math.round(performance.now()-start)+" ms");
+    beep();
   }catch(err){log("Click failed, see console");console.error(err)}
 };
 const events=["MESSAGE_CREATE","MESSAGE_UPDATE"];
@@ -64,7 +96,7 @@ events.forEach(n=>D.subscribe(n,handle));
 $("#qs").onclick=()=>{
   if(!on&&!norm($("#qt").value))return log("Enter button text first");
   on=!on;
-  if(on)done.clear();
+  if(on){done.clear();audio??=new AudioContext();audio.resume()}
   $("#qs").textContent=on?"Stop":"Start";
   $("#qs").classList.toggle("on",on);
   log(on?"Watching...":"Stopped");
@@ -77,6 +109,6 @@ $("header").onpointerdown=e=>{
   addEventListener("pointermove",move);
   addEventListener("pointerup",up);
 };
-window.__qj={destroy(){events.forEach(n=>D.unsubscribe(n,handle));box.remove()}};
+window.__qj={destroy(){events.forEach(n=>D.unsubscribe(n,handle));audio?.close();box.remove()}};
 $("#qx").onclick=window.__qj.destroy;
 })();
